@@ -1,5 +1,6 @@
 <?php
 require_once 'config.php';
+requireAuth();
 
 $flash = null;
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -11,7 +12,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         )->execute([
             'bin_id' => (int)$_POST['bin_id'],
             'by'     => trim($_POST['collected_by'] ?? '') ?: 'Staff',
-            'kg'     => (float)($_POST['weight_collected_kg'] ?? 0),
+            'kg'     => max(0.0, (float)($_POST['weight_collected_kg'] ?? 0)),
             'notes'  => trim($_POST['notes'] ?? '') ?: null,
         ]);
         $flash = ['success', 'Waste collection pickup logged.'];
@@ -21,8 +22,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
              VALUES (:bin_id, :kg, :etype, :wtype, :notes)'
         )->execute([
             'bin_id' => (int)$_POST['bin_id'],
-            'kg'     => (float)($_POST['weight_added_kg'] ?? 0),
-            'etype'  => $_POST['event_type'] ?? 'manual_entry',
+            'kg'     => max(0.0, (float)($_POST['weight_added_kg'] ?? 0)),
+            'etype'  => in_array($_POST['event_type'] ?? '', ['deposit', 'removed', 'manual_entry'], true) ? $_POST['event_type'] : 'manual_entry',
             'wtype'  => trim($_POST['waste_type'] ?? '') ?: null,
             'notes'  => trim($_POST['notes'] ?? '') ?: null,
         ]);
@@ -35,13 +36,13 @@ $logs = $pdo->query("
     SELECT cl.*, wb.bin_code, wb.location
     FROM collection_logs cl
     JOIN waste_bins wb ON wb.bin_id = cl.bin_id
-    ORDER BY cl.collected_at DESC LIMIT 30
+    ORDER BY cl.collected_at DESC, cl.collection_log_id DESC LIMIT 30
 ")->fetchAll();
 $wasteRecords = $pdo->query("
     SELECT wr.*, wb.bin_code
     FROM waste_records wr
     JOIN waste_bins wb ON wb.bin_id = wr.bin_id
-    ORDER BY wr.detected_at DESC LIMIT 30
+    ORDER BY wr.detected_at DESC, wr.waste_record_id DESC LIMIT 30
 ")->fetchAll();
 
 ob_start();
@@ -53,10 +54,9 @@ ob_start();
 <?php endif; ?>
 
 <div class="row g-4 mb-4">
-  <!-- Log Collection Pickup -->
   <div class="col-12 col-lg-6">
     <div class="card card-clean p-4 h-100">
-      <h5 class="fw-bold mb-3"><i class="fa-solid fa-truck me-3"></i>Record Bin Collection Pickup</h5>
+      <h5 class="fw-bold mb-3"><i class="fa-solid fa-truck me-2"></i>Record Bin Collection Pickup</h5>
       <form method="post">
         <input type="hidden" name="form_type" value="collection_log">
         <div class="row g-2">
@@ -74,7 +74,7 @@ ob_start();
           </div>
           <div class="col-md-6 mb-2">
             <label class="form-label">Weight Collected (kg) <span class="req">*</span></label>
-            <input type="number" step="0.001" name="weight_collected_kg" class="form-control" required>
+            <input type="number" step="0.001" min="0" name="weight_collected_kg" class="form-control" required>
           </div>
           <div class="col-md-6 mb-2">
             <label class="form-label">Notes</label>
@@ -86,10 +86,9 @@ ob_start();
     </div>
   </div>
 
-  <!-- Log Manual Waste Deposit/Removal -->
   <div class="col-12 col-lg-6">
     <div class="card card-clean p-4 h-100">
-      <h5 class="fw-bold mb-3"><i class="bi bi-list-task icon-right"></i>Manual Waste Event Entry</h5>
+      <h5 class="fw-bold mb-3"><i class="bi bi-list-task me-2"></i>Manual Waste Event Entry</h5>
       <form method="post">
         <input type="hidden" name="form_type" value="waste_record">
         <div class="row g-2">
@@ -111,11 +110,15 @@ ob_start();
           </div>
           <div class="col-md-6 mb-2">
             <label class="form-label">Weight (kg) <span class="req">*</span></label>
-            <input type="number" step="0.001" name="weight_added_kg" class="form-control" required>
+            <input type="number" step="0.001" min="0" name="weight_added_kg" class="form-control" required>
           </div>
           <div class="col-md-6 mb-2">
-            <label class="form-label">Waste Type <span class="req">*</span></label>
+            <label class="form-label">Waste Type</label>
             <input type="text" name="waste_type" class="form-control" placeholder="e.g. Plastic, Paper, Organic">
+          </div>
+          <div class="col-12 mb-2">
+            <label class="form-label">Notes</label>
+            <input type="text" name="notes" class="form-control" placeholder="Optional details">
           </div>
         </div>
         <button type="submit" class="btn btn-primary mt-2"><i class="bi bi-save me-2"></i>Save Waste Record</button>
@@ -124,9 +127,8 @@ ob_start();
   </div>
 </div>
 
-<!-- Collection Logs Table -->
 <div class="card card-clean p-4 mb-4">
-  <h5 class="fw-bold mb-3"><i class="bi bi-list-check icon-right"></i>Completed Collection Logs</h5>
+  <h5 class="fw-bold mb-3"><i class="bi bi-list-check me-2"></i>Completed Collection Logs</h5>
   <div class="table-responsive">
     <table class="table table-hover lms-table align-middle">
       <thead class="table-light">
@@ -148,9 +150,8 @@ ob_start();
   </div>
 </div>
 
-<!-- Sensor/Manual Waste Records Table -->
 <div class="card card-clean p-4">
-  <h5 class="fw-bold mb-3"><i class="bi bi-activity icon-right"></i>Waste Deposit & Event Records</h5>
+  <h5 class="fw-bold mb-3"><i class="bi bi-activity me-2"></i>Waste Deposit &amp; Event Records</h5>
   <div class="table-responsive">
     <table class="table table-sm lms-table table-hover align-middle">
       <thead class="table-light">

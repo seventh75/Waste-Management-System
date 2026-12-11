@@ -60,46 +60,41 @@ body {
 
 
 .sidebar-user {
-    
     display: flex;
     align-items: center;
-    padding: 1.2em 2em;
-    gap: 10px;
-    margin: 1.5rem 0;
+    padding: 0.85rem 1rem;
+    gap: 0.75rem;
+    margin: 1rem 0 1.25rem;
     border-radius: 12px;
     overflow: hidden;
     background-color: var(--text-color--);
-
 }
-
 
 .sidebar-user .user-info {
     display: flex;
     flex-direction: column;
     flex: 1;
     min-width: 0;
-    
 }
 
 .sidebar-user .label-name {
-    font-size: 18px;
+    font-size: 16px;
     font-weight: 700;
     color: var(--main-color--);
+    line-height: 1.2;
 }
 
 .sidebar-user .avatar {
     display: flex;
     flex-shrink: 0;
-    margin-left: 1.5rem;
-    margin-right: 2rem;
     align-items: center;
     justify-content: center;
-    font-size: 3rem;
+    font-size: 2.1rem;
     color: var(--main-color--);
 }
 
 .sidebar-user .label-user {
-    font-size: 14px;
+    font-size: 13px;
     font-weight: 500;
     color: var(--alt-text-color);
 }
@@ -129,55 +124,57 @@ body {
 }
 
 /* Top header */
+.top-navbar {
+    background-color: rgba(255, 255, 255, 0.72);
+    border-bottom: 1px solid var(--line--);
+    padding-top: 1rem !important;
+    padding-bottom: 1rem !important;
+    border-radius: 0 !important;
+}
+
 .top-sidebar {
-    position: absolute;
-    top: 1rem;
-    margin: 5px auto;
-    height: 14dvh;
-    width: 8dvw;
-    background-position: center;
-    background-size: cover;
-    background-color: transparent;
+    height: 54px;
+    width: auto;
+    object-fit: contain;
 }
 
 .swms {
     font-family: var(--font-family-inter);
-    font-size: 16px;
-    font-weight: 450;
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--muted--);
 }
 
 .sys-sch {
-    padding-top: 14px;
-    
-    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-left: 0 !important;
+    padding-top: 0;
 }
 
 .fw-bold.sect-title {
-    font-size: clamp(1.2rem, 1.5vw, 1.7rem);
+    font-size: clamp(1.15rem, 1.5vw, 1.6rem);
     color: var(--main-color--);
-
 }
 
 .sys-sch h4, .sys-sch div {
-    margin-left: 12rem;
+    margin-left: 0;
 }
 
 .top-notif {
-    position: absolute;
-    top: 5%; 
-    right: 23%;
-    padding: 8px 12px;
+    padding: 7px 14px;
+    font-weight: 600;
 }
-
 
 .date-time {
     display: flex;
-    position: absolute;
-    top: 6%; right: 3rem;
-    font-size: 16px;
+    align-items: center;
+    font-size: 14px;
     font-weight: 500;
-    justify-content: flex-end;
-    gap: 12px;
+    gap: 8px;
+    color: var(--ink--);
+    white-space: nowrap;
 }
 
 .det {
@@ -210,48 +207,46 @@ body {
 
 .stat-card {
     display: flex;
-    height: 15vh;
+    min-height: 104px;
+    height: 100%;
     align-items: center;
     justify-content: space-between;
-    border-radius: 16px;
-    padding: 1.5rem;
-    margin-bottom: 20px;
+    gap: 0.5rem;
+    border-radius: 14px;
+    padding: 0.9rem 1rem;
     text-align: right;
     background-color: var(--main-color--);
     color: var(--text-color--);
-    cursor: pointer;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
-
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
+    overflow: hidden;
 }
 
 .stat-card:hover {
     color: var(--text-color--);
-    box-shadow: 6px 6px 6px var(--main-color--);
-    transform: translateY(-4px);
+    box-shadow: 0 6px 14px rgba(20, 82, 32, 0.25);
+    transform: translateY(-3px);
     transition: all 0.2s ease-in;
 }
 
 .stat-card .stat-num {
-    font-size: 24px;
-    font-weight: 600;
-    line-height: 1;
-    text-align: right;  
-    margin-bottom: 12px;
-
+    font-size: 22px;
+    font-weight: 700;
+    line-height: 1.1;
+    text-align: right;
 }
 
 .stat-card .stat-label {
-    font-size: 16px;
-    font-weight: 500;
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
     line-height: 1.2;
-    opacity: 9;
     text-align: right;
 }
 
 .stat-card .stat-icon {
-    font-size: 72px;
-    opacity: 35;
-    padding-right: 0 1rem;
+    font-size: 2.3rem;
+    opacity: 0.35;
+    flex-shrink: 0;
 }
 
 

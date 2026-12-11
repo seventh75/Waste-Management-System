@@ -1,10 +1,15 @@
 <?php
 declare(strict_types=1);
 
-$dbHost = '127.0.0.1';
-$dbName = 'smart_waste';
-$dbUser = 'root';
-$dbPass = '';
+date_default_timezone_set('Asia/Manila');
+
+$dbHost = getenv('SWMS_DB_HOST') ?: '127.0.0.1';
+$dbName = getenv('SWMS_DB_NAME') ?: 'smart_waste';
+$dbUser = getenv('SWMS_DB_USER') ?: 'root';
+$dbPass = getenv('SWMS_DB_PASS');
+if ($dbPass === false) {
+    $dbPass = '';
+}
 
 try {
     $pdo = new PDO(
@@ -18,7 +23,57 @@ try {
         ]
     );
 } catch (Throwable $e) {
-    die('Database connection failed: ' . htmlspecialchars($e->getMessage()));
+    if (isset($_GET['ajax']) || str_contains($_SERVER['SCRIPT_NAME'] ?? '', 'readings.php')) {
+        http_response_code(500);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'error' => 'Database connection failed: ' . $e->getMessage()]);
+        exit;
+    }
+    die('Database connection failed: ' . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8'));
+}
+
+function startSwmsSession(): void
+{
+    if (session_status() === PHP_SESSION_NONE) {
+        session_set_cookie_params([
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+        session_start();
+    }
+}
+
+function currentUser(): ?array
+{
+    startSwmsSession();
+    $u = $_SESSION['swms_user'] ?? null;
+    return is_array($u) ? $u : null;
+}
+
+function requireAuth(bool $jsonResponse = false): array
+{
+    $user = currentUser();
+    if ($user !== null) {
+        return $user;
+    }
+    if ($jsonResponse || (isset($_GET['ajax']) && $_GET['ajax'] === '1')) {
+        http_response_code(401);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['ok' => false, 'error' => 'Authentication required']);
+        exit;
+    }
+    header('Location: index.php?error=auth');
+    exit;
+}
+
+function requireAdmin(): array
+{
+    $user = requireAuth();
+    if (($user['role'] ?? '') !== 'admin') {
+        http_response_code(403);
+        die('Access denied: Administrator privileges required.');
+    }
+    return $user;
 }
 
 function e(mixed $val): string

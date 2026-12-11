@@ -31,17 +31,7 @@ body {
     justify-content: center;
     align-items: center;
     padding: 20px;
-    background: url('spist_ofc-bg.jpg') center/cover;
-    backdrop-filter: blur(4px);
-    background-image: linear-gradient(to right,
-            rgb(10, 41, 0, 1) 10%,
-            rgba(10, 41, 0, 0.8) 30%,
-            rgba(10, 41, 0, 0.6) 50%,
-            rgba(10, 41, 0, 0.4) 60%,
-            rgba(10, 41, 0, 0.2) 90%,
-            rgba(10, 41, 0, 0.0) 100%),
-        url('spist_ofc-bg.jpg');
-
+    background: linear-gradient(135deg, #0a2900 0%, #145220 55%, #238b45 100%);
 }
 
 .login-register-texts {

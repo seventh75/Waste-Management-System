@@ -1,9 +1,14 @@
 /*
- * Smart Waste Management System (SWMS) - Phase 2 LAN Telemetry ESP32 Sketch
- * (1x HC-SR04 Fill Sensor + HX711 + FC-51 IR + I2C LCD + KY-016 + Buzzer + WiFi POST)
+ * Smart Waste Management System (SWMS) - Phase 2 ESP32 CMS Telemetry Sketch
+ * Supports BOTH Manual-Lid (1x HC-SR04) and Touchless-Lid (2x HC-SR04 + 2x Servos)
+ * via ENABLE_TOUCHLESS_LID below, and posts JSON telemetry to readings.php.
  *
- * Sends JSON telemetry via HTTP POST to readings.php on your local network.
- * Set BIN_CODE to "BIN_01" or "BIN_02" to match waste_bins.bin_code in MySQL.
+ * Target Hardware:
+ *   - 38-Pin ESP32 DevKitC V4 / NodeMCU-32S (ESP-WROOM-32, Core esp32 3.3.x)
+ *   - Library: LiquidCrystal_I2C 2.0.0
+ *   - Arduino IDE Upload Settings: Board=ESP32 Dev Module, FlashMode=DIO, FlashFreq=40MHz
+ *   - Hardware Safety: Leave Col 62 (CMD / GPIO11) empty even if misprinted 'GND';
+ *     use Col 45a (Top) & Col 58j (Bot) for GND.
  */
 
 #include <Arduino.h>
@@ -16,21 +21,25 @@
 #include <string.h>
 
 // ============================================================================
-// Local Network & API Configuration (EDIT THESE FOR YOUR LOCAL HOST)
+// Hardware Variant & Network Configuration (EDIT WIFI CREDENTIALS BEFORE UPLOAD)
 // ============================================================================
+#ifndef ENABLE_TOUCHLESS_LID
+#define ENABLE_TOUCHLESS_LID false  // true = 2x HC-SR04 + Dual Servos | false = Manual Lid
+#endif
+
 const char* WIFI_SSID     = "YOUR_WIFI_SSID";
 const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
 
-// Example: "http://192.168.1.50/smart_waste/readings.php" (use your PC's LAN IPv4)
-const char* READINGS_URL  = "http://192.168.1.100/smart_waste/readings.php";
+// Match your XAMPP server's LAN IPv4 address & folder name:
+const char* READINGS_URL  = "http://192.168.254.101/smart_waste/readings.php";
 const char* API_TOKEN     = "LOCAL_SMART_WASTE_DEV_TOKEN";
 
 // Change to "BIN_02" for the second waste bin
 const char* BIN_CODE      = "BIN_01";
 
-const unsigned long WIFI_RETRY_MS      = 5000UL;
-const unsigned long HTTP_POST_MS       = 5000UL;
-const unsigned long HTTP_TIMEOUT_MS    = 4000UL;
+const unsigned long WIFI_RETRY_MS   = 5000UL;
+const unsigned long HTTP_POST_MS    = 5000UL;
+const uint16_t      HTTP_TIMEOUT_MS = 2500U;
 
 // ============================================================================
 // LCD Display Size Selection (2004 = 20x4 default, 1602 = 16x2, 1604 = 16x4)
@@ -53,23 +62,30 @@ const uint8_t LCD_ROWS = 4;
 #endif
 
 // ============================================================================
-// Pin Definitions (38-Pin ESP32 DevKitC V4)
+// Pin Definitions (100%-Grouped Strapping-Safe 38-Pin ESP32 Layout)
 // ============================================================================
-const uint8_t PIN_I2C_SDA   = 21;
-const uint8_t PIN_I2C_SCL   = 22;
-const uint8_t PIN_TRIG      = 18;
-const uint8_t PIN_ECHO      = 19;
-const uint8_t PIN_HX711_DT  = 33;
-const uint8_t PIN_HX711_SCK = 25;
-const uint8_t PIN_RGB_R     = 4;
-const uint8_t PIN_RGB_G     = 16;
-const uint8_t PIN_RGB_B     = 17;
-const uint8_t PIN_BUZZER    = 23;
-const uint8_t PIN_IR_SENSOR = 34;
-const uint8_t PIN_ONBOARD_LED = 2;
+const uint8_t PIN_I2C_SDA     = 21;  // IO21 - I2C LCD SDA
+const uint8_t PIN_I2C_SCL     = 22;  // IO22 - I2C LCD SCL
+const uint8_t PIN_TRIG        = 18;  // IO18 - HC-SR04 #1 Fill TRIG
+const uint8_t PIN_ECHO        = 19;  // IO19 - HC-SR04 #1 Fill ECHO (via R4/R5 divider)
+const uint8_t PIN_HX711_DT    = 33;  // IO33 - HX711 DT (3.3V via Col 43 hub)
+const uint8_t PIN_HX711_SCK   = 25;  // IO25 - HX711 PD_SCK
+const uint8_t PIN_RGB_R       = 4;   // IO4  - KY-016 R
+const uint8_t PIN_RGB_G       = 16;  // IO16 - KY-016 G
+const uint8_t PIN_RGB_B       = 17;  // IO17 - KY-016 B
+const uint8_t PIN_BUZZER      = 23;  // IO23 - Piezo Buzzer
+const uint8_t PIN_IR_SENSOR   = 34;  // IO34 - FC-51 IR OUT (3.3V Active-LOW)
+const uint8_t PIN_ONBOARD_LED = 2;   // IO2  - Onboard Blue LED heartbeat
+
+#if ENABLE_TOUCHLESS_LID
+const uint8_t PIN_LID_TRIG    = 32;  // IO32 - HC-SR04 #2 Presence TRIG
+const uint8_t PIN_LID_ECHO    = 35;  // IO35 - HC-SR04 #2 Presence ECHO (via R6/R7 divider)
+const uint8_t PIN_SERVO_LEFT  = 26;  // IO26 - Left Lid Servo PWM (LEDC Ch 12)
+const uint8_t PIN_SERVO_RIGHT = 27;  // IO27 - Right Mirrored Lid Servo PWM (LEDC Ch 13)
+#endif
 
 // ============================================================================
-// Configurable Prototype Settings
+// Prototype Settings & Constants
 // ============================================================================
 const uint8_t LCD_FALLBACK_ADDR = 0x27;
 
@@ -95,19 +111,42 @@ const bool     BUZZER_IS_PASSIVE = false;
 const bool     BUZZER_ACTIVE_LOW = false;
 const uint16_t BUZZER_TONE_HZ    = 2000;
 
-const unsigned long SAMPLE_INTERVAL_MS    = 500UL;
-const unsigned long TELEMETRY_INTERVAL_MS = 1000UL;
-const unsigned long ERROR_BLINK_MS        = 500UL;
-const unsigned long HEARTBEAT_BLINK_MS    = 500UL;
-const unsigned long PULSE_TIMEOUT_US      = 30000UL;
-const uint8_t       SAMPLE_COUNT          = 5;
-const unsigned long SAMPLE_SPACING_MS     = 30UL;
-const uint8_t       MAX_CONSEC_ERRORS     = 3;
+const unsigned long SAMPLE_INTERVAL_MS      = 500UL;
+const unsigned long TELEMETRY_INTERVAL_MS   = 1000UL;
+const unsigned long ERROR_BLINK_MS          = 500UL;
+const unsigned long HEARTBEAT_BLINK_MS      = 500UL;
+const unsigned long PULSE_TIMEOUT_US        = 30000UL;
+const uint8_t       SAMPLE_COUNT            = 5;
+const unsigned long SAMPLE_SPACING_MS       = 30UL;
+const uint8_t       MAX_CONSEC_ERRORS       = 3;
+const unsigned long ULTRASONIC_CROSSTALK_MS = 35UL;
 
 const bool          IR_ACTIVE_LOW        = true;
 const unsigned long IR_DEBOUNCE_MS       = 60UL;
 const unsigned long IR_REARM_COOLDOWN_MS = 600UL;
 const unsigned long IR_BANNER_MS         = 2000UL;
+
+#if ENABLE_TOUCHLESS_LID
+const float         LID_TRIGGER_CM           = 30.0f;
+const unsigned long LID_PRESENCE_INTERVAL_MS = 120UL;
+const uint8_t       LID_PRESENCE_HITS_REQ    = 2;
+const unsigned long LID_HOLD_OPEN_MS         = 4000UL;
+const unsigned long LID_CLOSE_SETTLE_MS      = 500UL;
+const bool          LOCK_LID_WHEN_FULL       = true;
+
+const uint8_t       SERVO_LEDC_CH_L          = 12;
+const uint8_t       SERVO_LEDC_CH_R          = 13;
+const uint32_t      SERVO_PWM_HZ             = 50UL;
+const uint8_t       SERVO_PWM_BITS           = 14;
+const uint16_t      SERVO_MIN_US             = 500U;
+const uint16_t      SERVO_MAX_US             = 2400U;
+const uint8_t       SERVO_CLOSED_DEG         = 0;
+const uint8_t       SERVO_OPEN_DEG           = 90;
+const bool          SERVO_RIGHT_MIRRORED     = true;
+const uint8_t       SERVO_STEP_DEG           = 2;
+const unsigned long SERVO_STEP_INTERVAL_MS   = 18UL;
+const unsigned long SERVO_RELAX_DELAY_MS     = 350UL;
+#endif
 
 // ============================================================================
 // State & Globals
@@ -151,14 +190,16 @@ float         lastWeightGrams   = 0.0f;
 unsigned long lastHx711SampleMs = 0;
 unsigned long lastHx711ProbeMs  = 0;
 
-unsigned long lastSampleMs    = 0;
-unsigned long lastTelemetryMs = 0;
-unsigned long lastWifiRetryMs = 0;
-unsigned long lastHttpPostMs  = 0;
-unsigned long lastErrBlinkMs  = 0;
-bool          errBlinkState   = false;
-unsigned long lastHeartbeatMs = 0;
-bool          heartbeatState  = false;
+unsigned long lastSampleMs         = 0;
+unsigned long lastTelemetryMs      = 0;
+unsigned long lastWifiRetryMs      = 0;
+unsigned long lastHttpPostMs       = 0;
+unsigned long lastErrBlinkMs       = 0;
+bool          errBlinkState        = false;
+unsigned long lastHeartbeatMs      = 0;
+bool          heartbeatState       = false;
+unsigned long lastUltrasonicPingMs = 0;
+bool          hasPingedUltrasonic  = false;
 
 bool          irLastRaw          = false;
 bool          irDebouncedActive  = false;
@@ -168,6 +209,22 @@ bool          irHasDepositedOnce = false;
 bool          irBannerActive     = false;
 unsigned long irBannerStartMs    = 0;
 uint32_t      wasteDepositCount  = 0;
+bool          irDepositPending   = false;  // Latched until server acknowledges POST
+
+#if ENABLE_TOUCHLESS_LID
+uint8_t       lidCurrentDeg        = SERVO_CLOSED_DEG;
+uint8_t       lidTargetDeg         = SERVO_CLOSED_DEG;
+unsigned long lidLastStepMs        = 0;
+unsigned long lidTargetReachedMs   = 0;
+unsigned long lidClosedAtMs        = 0;
+unsigned long lidHoldUntilMs       = 0;
+bool          lidServosRelaxed     = true;
+bool          lidManualOverride    = false;
+unsigned long lastPresenceSampleMs = 0;
+float         lastPresenceDistCm   = -1.0f;
+bool          hasPresenceReading   = false;
+uint8_t       presenceHitCount     = 0;
+#endif
 
 char cachedLcdLines[4][21] = { "", "", "", "" };
 
@@ -184,9 +241,10 @@ BuzzerState bzState = { STATUS_AVAILABLE, 0, 0, 0, false };
 bool isUltrasonicError();
 int  computeWeightPercent(float grams);
 void refreshBinStatus();
+void updateLcdStatus();
 
 // ============================================================================
-// Low-Level Hardware Helpers (RGB LED & Buzzer)
+// RGB LED & Buzzer Helpers
 // ============================================================================
 void setRgbChannel(uint8_t pin, uint8_t level) {
   uint8_t outVal = RGB_COMMON_ANODE ? (uint8_t)(255 - level) : level;
@@ -256,7 +314,6 @@ const char* statusToString(BinStatus status) {
   }
 }
 
-// Matches sql.txt ENUM('normal', 'near_full', 'full', 'error')
 const char* dbBinStatusString(BinStatus status) {
   switch (status) {
     case STATUS_AVAILABLE:   return "normal";
@@ -286,7 +343,7 @@ void applyStatusLeds(BinStatus status, bool errorPhaseOn) {
 }
 
 // ============================================================================
-// Native Zero-Dependency HX711 24-Bit ADC Driver (Channel A, Gain 128)
+// Native Zero-Dependency HX711 Driver (Channel A, Gain 128)
 // ============================================================================
 void hx711Begin() {
   pinMode(PIN_HX711_SCK, OUTPUT);
@@ -426,7 +483,7 @@ bool updateHx711(unsigned long now) {
         }
         hx711ResetRing(sample);
         lastWeightGrams = computeWeightGrams(sample);
-        Serial.print(F("[HX711] Detected online! Offset="));
+        Serial.print(F("[HX711] Online! Offset="));
         Serial.println(hx711TareOffset);
         return true;
       }
@@ -437,7 +494,7 @@ bool updateHx711(unsigned long now) {
 
 void tareHx711() {
   int32_t avg = 0;
-  Serial.println(F("[CAL] Taring HX711 scale (keep bin empty)..."));
+  Serial.println(F("[CAL] Taring HX711 scale..."));
   if (!hx711ReadAverage(avg, 10, 250UL)) {
     Serial.println(F("[CAL] Tare failed: HX711 not responding."));
     return;
@@ -604,14 +661,14 @@ void initLcdFromI2cScan(bool showSplash) {
   lcd->backlight();
 
   if (showSplash) {
-    char topLine[21];
-    snprintf(topLine, sizeof(topLine), "SWMS %-14s", BIN_CODE);
+    char topLine[32];
+    snprintf(topLine, sizeof(topLine), "SWMS %-10.10s", BIN_CODE);
     writeLcdRow(0, topLine);
-    writeLcdRow(1, "Connecting Wi-Fi...");
+    writeLcdRow(1, "Connecting WiFi");
     for (uint8_t r = 2; r < LCD_ROWS; ++r) {
       writeLcdRow(r, "");
     }
-    delay(1000);
+    delay(900);
     invalidateLcdCache();
   }
 }
@@ -621,62 +678,150 @@ void updateLcdStatus() {
     return;
   }
 
-  char line0[21];
-  char line1[21];
-  char line2[21];
-  char line3[21];
+  char line0[32];
+  char line1[32];
+  char line2[32];
+  char line3[32];
   uint32_t dispDep = (wasteDepositCount <= 9999UL) ? wasteDepositCount : 9999UL;
 
   if (irBannerActive) {
-    snprintf(line0, sizeof(line0), "%-6s DEP #%-4lu", BIN_CODE, (unsigned long)dispDep);
+    snprintf(line0, sizeof(line0), "%-6.6s DEP #%-4lu", BIN_CODE, (unsigned long)dispDep);
   } else {
     snprintf(
       line0, sizeof(line0),
-      "%-6s %-3s #%4lu",
+      "%-6.6s %-3.3s #%4lu",
       BIN_CODE,
       (WiFi.status() == WL_CONNECTED) ? "LAN" : "OFF",
       (unsigned long)dispDep
     );
   }
 
+#if SWMS_LCD_MODE == 1604 || SWMS_LCD_MODE == 1602
+  if (isUltrasonicError()) {
+    snprintf(line1, sizeof(line1), "Fill:ERR ---cm");
+  } else {
+    snprintf(line1, sizeof(line1), "Fill:%3d%% %4.1fcm", constrain(lastFillPct, 0, 100), (double)constrain(lastValidDistCm, 0.0f, 99.9f));
+  }
+  if (!hx711Connected) {
+    snprintf(line2, sizeof(line2), "Wt: N/A (HX711)");
+  } else {
+    float g = lastWeightGrams < 0.0f ? 0.0f : lastWeightGrams;
+    snprintf(line2, sizeof(line2), "Wt:%5.2fkg (%2d%%)", (double)constrain(g / 1000.0f, 0.0f, 99.99f), constrain(lastWeightPct, 0, 100));
+  }
+#else
   if (isUltrasonicError()) {
     snprintf(line1, sizeof(line1), "Fill: ERR (---.- cm)");
   } else {
-    snprintf(line1, sizeof(line1), "Fill: %3d%% (%4.1f cm)", constrain(lastFillPct, 0, 100), (double)lastValidDistCm);
+    snprintf(line1, sizeof(line1), "Fill: %3d%% (%4.1f cm)", constrain(lastFillPct, 0, 100), (double)constrain(lastValidDistCm, 0.0f, 99.9f));
   }
-
   if (!hx711Connected) {
     snprintf(line2, sizeof(line2), "Weight: N/A (HX711)");
   } else {
     float g = lastWeightGrams < 0.0f ? 0.0f : lastWeightGrams;
-    snprintf(line2, sizeof(line2), "Wt:%5.2fkg (%3d%%)", (double)(g / 1000.0f), constrain(lastWeightPct, 0, 100));
+    snprintf(line2, sizeof(line2), "Wt:%5.2fkg (%3d%%)", (double)constrain(g / 1000.0f, 0.0f, 99.99f), constrain(lastWeightPct, 0, 100));
   }
+#endif
 
   switch (currentStatus) {
     case STATUS_AVAILABLE:
       snprintf(line3, sizeof(line3), "Status: AVAILABLE");
       break;
     case STATUS_NEARLY_FULL:
-      snprintf(line3, sizeof(line3), statusDrivenByWeight ? "Status: HEAVY LOAD!" : "Status: NEARLY FULL");
+      snprintf(line3, sizeof(line3), statusDrivenByWeight ? "Status: HEAVY LOAD" : "Status: NEARLY FULL");
       break;
     case STATUS_FULL:
       snprintf(line3, sizeof(line3), statusDrivenByWeight ? "Status: HEAVY! EMPTY" : "Status: FULL! EMPTY");
       break;
     case STATUS_ERROR:
     default:
-      snprintf(line3, sizeof(line3), "Status: SENSOR ERR!");
+      snprintf(line3, sizeof(line3), "Status: SENSOR ERR");
       break;
   }
 
   writeLcdRow(0, line0);
-  if (LCD_ROWS >= 2) writeLcdRow(1, line1);
   if (LCD_ROWS >= 4) {
+    writeLcdRow(1, line1);
     writeLcdRow(2, line2);
     writeLcdRow(3, line3);
   } else if (LCD_ROWS == 2) {
     writeLcdRow(1, line3);
   }
 }
+
+// ============================================================================
+// Optional Touchless Lid Drivers (HC-SR04 #2 + Dual Mirrored LEDC Servos)
+// ============================================================================
+#if ENABLE_TOUCHLESS_LID
+uint32_t servoDegToDuty(uint8_t deg) {
+  uint8_t clamped = (deg > 180) ? 180 : deg;
+  uint32_t pulseUs = SERVO_MIN_US + ((uint32_t)(SERVO_MAX_US - SERVO_MIN_US) * clamped) / 180UL;
+  const uint32_t maxCounts = 1UL << SERVO_PWM_BITS;
+  return (pulseUs * maxCounts + 10000UL) / 20000UL;
+}
+
+void servoWritePair(uint8_t leftDeg) {
+  uint8_t clampedL = (leftDeg > 180) ? 180 : leftDeg;
+  uint8_t rightDeg = SERVO_RIGHT_MIRRORED ? (uint8_t)(180 - clampedL) : clampedL;
+  ledcWrite(PIN_SERVO_LEFT, servoDegToDuty(clampedL));
+  ledcWrite(PIN_SERVO_RIGHT, servoDegToDuty(rightDeg));
+}
+
+void servoRelax() {
+  ledcWrite(PIN_SERVO_LEFT, 0);
+  ledcWrite(PIN_SERVO_RIGHT, 0);
+}
+
+void initLidServos() {
+  ledcAttachChannel(PIN_SERVO_LEFT, SERVO_PWM_HZ, SERVO_PWM_BITS, SERVO_LEDC_CH_L);
+  ledcAttachChannel(PIN_SERVO_RIGHT, SERVO_PWM_HZ, SERVO_PWM_BITS, SERVO_LEDC_CH_R);
+  lidCurrentDeg      = SERVO_CLOSED_DEG;
+  lidTargetDeg       = SERVO_CLOSED_DEG;
+  lidServosRelaxed   = false;
+  servoWritePair(SERVO_CLOSED_DEG);
+  unsigned long now  = millis();
+  lidLastStepMs      = now;
+  lidTargetReachedMs = now;
+  lidClosedAtMs      = now;
+}
+
+bool isLidClosedAndSettled(unsigned long now) {
+  return (lidCurrentDeg == SERVO_CLOSED_DEG) &&
+         (lidTargetDeg == SERVO_CLOSED_DEG) &&
+         (now - lidClosedAtMs >= LID_CLOSE_SETTLE_MS);
+}
+
+void updateLidServos(unsigned long now) {
+  if (lidCurrentDeg != lidTargetDeg) {
+    if (lidServosRelaxed || (now - lidLastStepMs >= SERVO_STEP_INTERVAL_MS)) {
+      if (lidCurrentDeg < lidTargetDeg) {
+        uint8_t diff = (uint8_t)(lidTargetDeg - lidCurrentDeg);
+        lidCurrentDeg = (uint8_t)(lidCurrentDeg + ((diff < SERVO_STEP_DEG) ? diff : SERVO_STEP_DEG));
+      } else {
+        uint8_t diff = (uint8_t)(lidCurrentDeg - lidTargetDeg);
+        lidCurrentDeg = (uint8_t)(lidCurrentDeg - ((diff < SERVO_STEP_DEG) ? diff : SERVO_STEP_DEG));
+      }
+      servoWritePair(lidCurrentDeg);
+      lidServosRelaxed = false;
+      lidLastStepMs    = now;
+      if (lidCurrentDeg == lidTargetDeg) {
+        lidTargetReachedMs = now;
+        if (lidCurrentDeg == SERVO_CLOSED_DEG) {
+          lidClosedAtMs = now;
+        }
+      }
+    }
+  } else if (!lidServosRelaxed && (now - lidTargetReachedMs >= SERVO_RELAX_DELAY_MS)) {
+    servoRelax();
+    lidServosRelaxed = true;
+  }
+}
+
+const char* currentLidStateStr() {
+  if (LOCK_LID_WHEN_FULL && currentStatus == STATUS_FULL && !lidManualOverride) return "LOCKED";
+  if (lidTargetDeg == SERVO_OPEN_DEG || lidCurrentDeg > SERVO_CLOSED_DEG)      return "OPEN";
+  return "CLOSED";
+}
+#endif
 
 // ============================================================================
 // IR, Ultrasonic, Weight Fusion & Buzzer
@@ -703,6 +848,12 @@ void updateIrSensor(unsigned long now) {
         irLastDepositMs    = now;
         irBannerActive     = true;
         irBannerStartMs    = now;
+        irDepositPending   = true;
+#if ENABLE_TOUCHLESS_LID
+        if (lidTargetDeg == SERVO_OPEN_DEG) {
+          lidHoldUntilMs = now + LID_HOLD_OPEN_MS;
+        }
+#endif
         updateLcdStatus();
       }
     }
@@ -714,14 +865,24 @@ void updateIrSensor(unsigned long now) {
   }
 }
 
-bool readUltrasonicSingleCm(float& outCm) {
-  digitalWrite(PIN_TRIG, LOW);
-  delayMicroseconds(2);
-  digitalWrite(PIN_TRIG, HIGH);
-  delayMicroseconds(10);
-  digitalWrite(PIN_TRIG, LOW);
+bool readUltrasonicSingleCm(uint8_t trigPin, uint8_t echoPin, unsigned long timeoutUs, float& outCm) {
+  if (hasPingedUltrasonic) {
+    unsigned long elapsed = millis() - lastUltrasonicPingMs;
+    if (elapsed < ULTRASONIC_CROSSTALK_MS) {
+      delay(ULTRASONIC_CROSSTALK_MS - elapsed);
+    }
+  }
 
-  unsigned long durationUs = pulseIn(PIN_ECHO, HIGH, PULSE_TIMEOUT_US);
+  digitalWrite(trigPin, LOW);
+  delayMicroseconds(2);
+  digitalWrite(trigPin, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(trigPin, LOW);
+
+  unsigned long durationUs = pulseIn(echoPin, HIGH, timeoutUs);
+  hasPingedUltrasonic      = true;
+  lastUltrasonicPingMs     = millis();
+
   if (durationUs == 0) {
     return false;
   }
@@ -739,7 +900,7 @@ bool readUltrasonicMedianCm(float& outMedianCm) {
 
   for (uint8_t i = 0; i < SAMPLE_COUNT; ++i) {
     float cm = 0.0f;
-    if (readUltrasonicSingleCm(cm)) {
+    if (readUltrasonicSingleCm(PIN_TRIG, PIN_ECHO, PULSE_TIMEOUT_US, cm)) {
       samples[validCount++] = cm;
     }
     if (i + 1 < SAMPLE_COUNT) {
@@ -766,6 +927,40 @@ bool readUltrasonicMedianCm(float& outMedianCm) {
     : 0.5f * (samples[(validCount / 2) - 1] + samples[validCount / 2]);
   return true;
 }
+
+#if ENABLE_TOUCHLESS_LID
+void updatePresenceAndLid(unsigned long now) {
+  if ((now - lastPresenceSampleMs >= LID_PRESENCE_INTERVAL_MS) &&
+      (!hasPingedUltrasonic || (now - lastUltrasonicPingMs >= ULTRASONIC_CROSSTALK_MS))) {
+    lastPresenceSampleMs = now;
+    float presCm = 0.0f;
+    if (readUltrasonicSingleCm(PIN_LID_TRIG, PIN_LID_ECHO, 12000UL, presCm)) {
+      hasPresenceReading = true;
+      lastPresenceDistCm = presCm;
+      if (presCm <= LID_TRIGGER_CM) {
+        if (presenceHitCount < 255) ++presenceHitCount;
+        if (presenceHitCount >= LID_PRESENCE_HITS_REQ) {
+          if (LOCK_LID_WHEN_FULL && currentStatus == STATUS_FULL && !lidManualOverride) {
+            lidTargetDeg = SERVO_CLOSED_DEG;
+          } else {
+            lidTargetDeg   = SERVO_OPEN_DEG;
+            lidHoldUntilMs = now + LID_HOLD_OPEN_MS;
+          }
+        }
+      } else {
+        presenceHitCount = 0;
+      }
+    } else {
+      hasPresenceReading = false;
+      presenceHitCount   = 0;
+    }
+  }
+
+  if (!lidManualOverride && lidTargetDeg == SERVO_OPEN_DEG && (long)(now - lidHoldUntilMs) >= 0) {
+    lidTargetDeg = SERVO_CLOSED_DEG;
+  }
+}
+#endif
 
 int computeFillPercent(float distCm) {
   float span = emptyDistCm - fullDistCm;
@@ -848,7 +1043,7 @@ void updateBuzzer(unsigned long now) {
       case 1: if (now - bzState.stepStartMs >= 120UL)  { setBuzzerOutput(false); bzState.stepStartMs = now; bzState.step = 2; } break;
       case 2: if (now - bzState.stepStartMs >= 120UL)  { setBuzzerOutput(true);  bzState.stepStartMs = now; bzState.step = 3; } break;
       case 3: if (now - bzState.stepStartMs >= 120UL)  { setBuzzerOutput(false); bzState.lastRepeatMs = now; bzState.step = 4; } break;
-      case 4: if (now - bzState.lastRepeatMs >= 10000UL) { setBuzzerOutput(true);  bzState.stepStartMs = now; bzState.step = 5; } break;
+      case 4: if (now - bzState.lastRepeatMs >= 10000UL) { setBuzzerOutput(true); bzState.stepStartMs = now; bzState.step = 5; } break;
       case 5: if (now - bzState.stepStartMs >= 120UL)  { setBuzzerOutput(false); bzState.lastRepeatMs = now; bzState.step = 4; } break;
       default: bzState.step = 4; setBuzzerOutput(false); break;
     }
@@ -892,16 +1087,35 @@ void sendReadingToServer() {
   buildLcdSummary(lcdSummary, sizeof(lcdSummary));
 
   char distJson[24];
+  char presJson[24];
   char fillJson[24];
   char weightJson[24];
 
   if (isUltrasonicError()) {
     snprintf(distJson, sizeof(distJson), "null");
-    snprintf(fillJson, sizeof(fillJson), "null");
+    if (hx711Connected && currentStatus == STATUS_FULL) {
+      snprintf(fillJson, sizeof(fillJson), "%d", constrain(lastEffectivePct, 0, 100));
+    } else {
+      snprintf(fillJson, sizeof(fillJson), "null");
+    }
   } else {
     snprintf(distJson, sizeof(distJson), "%.2f", (double)lastValidDistCm);
     snprintf(fillJson, sizeof(fillJson), "%d", constrain(lastEffectivePct, 0, 100));
   }
+
+#if ENABLE_TOUCHLESS_LID
+  if (hasPresenceReading) {
+    snprintf(presJson, sizeof(presJson), "%.2f", (double)lastPresenceDistCm);
+  } else {
+    snprintf(presJson, sizeof(presJson), "null");
+  }
+  const char* lidStr = currentLidStateStr();
+  const char* fwMode = "touchless_lid";
+#else
+  snprintf(presJson, sizeof(presJson), "null");
+  const char* lidStr = "MANUAL";
+  const char* fwMode = "manual_lid";
+#endif
 
   if (hx711Connected) {
     float kg = lastWeightGrams / 1000.0f;
@@ -911,7 +1125,6 @@ void sendReadingToServer() {
     snprintf(weightJson, sizeof(weightJson), "null");
   }
 
-  // Escape double quotes or backslashes in lcd_message if any
   char safeLcd[101];
   size_t sIdx = 0;
   for (size_t i = 0; lcdSummary[i] != '\0' && sIdx + 2 < sizeof(safeLcd); ++i) {
@@ -923,24 +1136,35 @@ void sendReadingToServer() {
   }
   safeLcd[sIdx] = '\0';
 
-  char payload[320];
+  String ipStr = WiFi.localIP().toString();
+  long rssiVal = WiFi.RSSI();
+
+  char payload[600];
   snprintf(
     payload, sizeof(payload),
-    "{\"bin_code\":\"%s\",\"distance_cm\":%s,\"fill_percent\":%s,\"weight_kg\":%s,"
-    "\"ir_detected\":%s,\"bin_status\":\"%s\",\"led_on\":%s,\"buzzer_on\":%s,\"lcd_message\":\"%s\"}",
+    "{\"bin_code\":\"%s\",\"distance_cm\":%s,\"presence_cm\":%s,\"fill_percent\":%s,\"weight_kg\":%s,"
+    "\"ir_detected\":%s,\"ir_deposit_event\":%s,\"bin_status\":\"%s\",\"led_on\":%s,\"buzzer_on\":%s,"
+    "\"lid_state\":\"%s\",\"firmware_mode\":\"%s\",\"ip_address\":\"%s\",\"wifi_rssi\":%ld,\"lcd_message\":\"%s\"}",
     BIN_CODE,
     distJson,
+    presJson,
     fillJson,
     weightJson,
     irDebouncedActive ? "true" : "false",
+    irDepositPending ? "true" : "false",
     dbBinStatusString(currentStatus),
     isAnyLedOn() ? "true" : "false",
     bzState.outputOn ? "true" : "false",
+    lidStr,
+    fwMode,
+    ipStr.c_str(),
+    rssiVal,
     safeLcd
   );
 
   WiFiClient client;
   HTTPClient http;
+  http.setConnectTimeout(1500);
   http.setTimeout(HTTP_TIMEOUT_MS);
 
   if (!http.begin(client, READINGS_URL)) {
@@ -960,6 +1184,9 @@ void sendReadingToServer() {
     Serial.print(httpCode);
     Serial.print(F(" | "));
     Serial.println(response);
+    if (httpCode == 200 || httpCode == 201) {
+      irDepositPending = false;
+    }
   } else {
     Serial.print(F("[HTTP] POST failed: "));
     Serial.println(http.errorToString(httpCode));
@@ -1015,6 +1242,15 @@ void handleSerialCommands() {
     switch (c) {
       case 'z': tareHx711(); updateLcdStatus(); break;
       case 'c': calibrateHx711Scale(parseSerialFloatArg()); updateLcdStatus(); break;
+      case 'w': {
+        float newMaxG = parseSerialFloatArg();
+        if (newMaxG >= 100.0f && newMaxG <= MAX_LOAD_CELL_GRAMS) {
+          maxWeightGrams = newMaxG;
+          refreshBinStatus();
+          updateLcdStatus();
+        }
+        break;
+      }
       case 'e':
         if (!isUltrasonicError() && lastValidDistCm > fullDistCm + 2.0f) {
           emptyDistCm = lastValidDistCm;
@@ -1031,10 +1267,20 @@ void handleSerialCommands() {
           updateLcdStatus();
         }
         break;
+#if ENABLE_TOUCHLESS_LID
+      case 'o':
+        lidManualOverride = !lidManualOverride;
+        lidTargetDeg = lidManualOverride ? SERVO_OPEN_DEG : SERVO_CLOSED_DEG;
+        break;
+#endif
       case 'm':
         buzzerMuted = !buzzerMuted;
         if (buzzerMuted) forceBuzzerOff();
         else resetBuzzerPattern(currentStatus, millis());
+        updateLcdStatus();
+        break;
+      case 'd':
+        initLcdFromI2cScan(false);
         updateLcdStatus();
         break;
       case 'p':
@@ -1064,6 +1310,13 @@ void setup() {
   pinMode(PIN_TRIG, OUTPUT);
   digitalWrite(PIN_TRIG, LOW);
   pinMode(PIN_ECHO, INPUT);
+
+#if ENABLE_TOUCHLESS_LID
+  pinMode(PIN_LID_TRIG, OUTPUT);
+  digitalWrite(PIN_LID_TRIG, LOW);
+  pinMode(PIN_LID_ECHO, INPUT);
+  initLidServos();
+#endif
 
   pinMode(PIN_IR_SENSOR, INPUT);
   irLastRaw         = readIrRawTriggered();
@@ -1109,7 +1362,15 @@ void loop() {
     updateLcdStatus();
   }
 
-  if (now - lastSampleMs >= SAMPLE_INTERVAL_MS) {
+#if ENABLE_TOUCHLESS_LID
+  updateLidServos(now);
+  updatePresenceAndLid(now);
+  bool canPingFill = isLidClosedAndSettled(now);
+#else
+  bool canPingFill = true;
+#endif
+
+  if (canPingFill && (now - lastSampleMs >= SAMPLE_INTERVAL_MS)) {
     lastSampleMs = now;
 
     float medianCm = 0.0f;
@@ -1123,6 +1384,11 @@ void loop() {
     }
 
     refreshBinStatus();
+#if ENABLE_TOUCHLESS_LID
+    if (LOCK_LID_WHEN_FULL && currentStatus == STATUS_FULL && !lidManualOverride) {
+      lidTargetDeg = SERVO_CLOSED_DEG;
+    }
+#endif
     applyStatusLeds(currentStatus, errBlinkState);
     updateLcdStatus();
   }
